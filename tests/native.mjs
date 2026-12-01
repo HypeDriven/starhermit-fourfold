@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const fallback = join(homedir(), 'sh/runtime/1.53.0/starhermit-1.53.0-linux-x86_64/starhermit');
+const fallback = join(homedir(), 'sh/runtime/1.55.0/starhermit-1.55.0-linux-x86_64/starhermit');
 const exe = process.env.STARHERMIT || (existsSync(fallback) ? fallback : null);
 const tsc = process.env.TSC || join(homedir(), 'sh/runtime/ts/node_modules/.bin/tsc');
 let failed = 0;
@@ -52,7 +52,10 @@ try {
 } catch (e) { fail('starhermit check', e); }
 for (const f of readdirSync(join(root, 'tests', 'native')).filter((n) => n.endsWith('.play')).sort()) {
   try {
-    execFileSync(exe, ['.', '--render-check', '--no-motion-blur', '--guest', '--script', `tests/native/${f}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    // A check's frame waits up to 3 s for the AI worker (Worker::settle), which counts against the frame's own
+    // 3 s limit; the Master's eight-ply search can run that long on a software renderer's loaded machine.
+    const watchdog = f === 'master.play' ? ['--watchdog-seconds', '10'] : [];
+    execFileSync(exe, ['.', '--render-check', '--no-motion-blur', '--guest', ...watchdog, '--script', `tests/native/${f}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
     console.log(`ok - ${f}`);
   } catch (e) { fail(f, e); }
 }
