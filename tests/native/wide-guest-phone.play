@@ -1,0 +1,25 @@
+# viewport 390x844
+until 600 Make four in a row
+frames 25
+touch =Online play
+until 120 =Online play
+frames 15
+save online-guest
+touch =Back
+until 120 Make four in a row
+frames 15
+touch =Play
+until 120 Pick an opponent
+frames 15
+touch =7×6
+until 120 =8×7
+frames 15
+touch =8×7
+frames 15
+touch =Two players (local)
+until 120 Column 8, 0 of 7 filled
+frames 20
+touch Column 8,
+until 120 Column 8, 1 of 7 filled
+frames 25
+save wide-board-drop

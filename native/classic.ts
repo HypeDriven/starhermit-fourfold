@@ -5,6 +5,7 @@
 // (js/store.js). They are classic UMD scripts,
 // evaluated with loadClassic so their globals become this module's exports.
 import { loadClassic } from "starhermit:script";
+import type { Puzzle } from "./puzzles.ts";
 
 for (const f of [
   "js/rng.js", "js/rules.js", "js/content.js", "js/ai.js", "js/store.js",
@@ -23,6 +24,7 @@ export interface Cfg {
   preset: number[]; ai: number; moveLimit: number; timeLimitSec: number; par: { moves: number; timeSec: number };
   mechanics: { undo: boolean; hint: boolean }; theme: string; mastery?: boolean;
   lesson?: Lesson;
+  puzzle?: Puzzle;
 }
 export interface State {
   cfg: Cfg; cols: number; rows: number; connect: number; players: number;
@@ -74,6 +76,7 @@ export interface Doc {
   journey: Record<string, number>;
   challenges: Record<string, number>;
   lessons: Record<string, boolean>;
+  puzzles: Record<string, boolean>;
   daily: Record<string, { score: number; won: boolean }>;
   stats: { played: number; wins: number; streak: number; bestStreak: number };
   achievements: Record<string, boolean>;

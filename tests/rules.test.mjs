@@ -28,6 +28,16 @@ test('a disc falls to the lowest free cell and the turn passes', () => {
   assert.deepEqual(r.events[0], { t: 'drop', col: 3, row: 0, player: 1, turn: 1 });
 });
 
+test('an 8×7 board can run and save a win in column eight', () => {
+  const state = Rules.createGame(base({ board: { cols: 8, rows: 7 } }));
+  assert.equal(state.grid.length, 56);
+  assert.equal(Rules.legalActions(state).at(-1).col, 7);
+  for (const col of [7, 0, 7, 0, 7, 0, 7]) assert.equal(drop(state, col).ok, true);
+  assert.equal(state.terminal.winner, 1);
+  assert.deepEqual(state.terminal.line, [[7, 3], [7, 2], [7, 1], [7, 0]]);
+  assert.equal(Rules.hashState(Rules.deserialize(Rules.serialize(state))), Rules.hashState(state));
+});
+
 test('legalActions omits full and sealed columns', () => {
   const s = Rules.createGame(base({ bannedCols: [3], board: { cols: 5, rows: 4 } }));
   for (let i = 0; i < 4; i++) drop(s, 0);
@@ -169,6 +179,20 @@ test('AI: same position, level and seed gives the same column; strong levels tak
   assert.equal(a, b);
   const hint = AI.suggestMove(Rules.createGame(base({ preset: [3, 0, 3, 1, 3, 2] })), RNG.derive(1, RNG.STREAM_AI));
   assert.equal(hint, 3, 'hint completes the vertical four');
+});
+
+test('all ten opponents use different depths and legal moves on the wide board', () => {
+  const levels = Content.PRACTICE.filter((entry) => entry.ai);
+  assert.deepEqual(levels.map((entry) => AI.LEVELS.find((level) => level.id === entry.ai).depth), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const cfg = base({ board: { cols: 8, rows: 7 }, bannedCols: [3, 4] });
+  for (const { ai } of levels) {
+    const state = Rules.createGame(cfg);
+    const legal = Rules.legalActions(state).map(({ col }) => col);
+    const choose = () => AI.chooseMove(state, ai, RNG.derive(1, RNG.STREAM_AI));
+    const col = choose();
+    assert.ok(legal.includes(col), `AI level ${ai} returned ${col}`);
+    assert.equal(col, choose());
+  }
 });
 
 test('content validates: 42 journey stages, 7 challenges, 6 lessons, deterministic daily', () => {

@@ -23,6 +23,7 @@
     journey: {},        // stage id -> stars
     challenges: {},     // challenge id -> best score
     lessons: {},        // lesson id -> true
+    puzzles: {},        // puzzle id -> true
     daily: {},          // date -> { score, won }
     stats: { played: 0, wins: 0, streak: 0, bestStreak: 0 },
     achievements: {},
@@ -68,6 +69,7 @@
     out.challenges = {};
     keys(a.challenges, b.challenges).forEach(function (k) { out.challenges[k] = Math.max(num(a.challenges[k]), num(b.challenges[k])); });
     out.lessons = Object.assign({}, a.lessons, b.lessons);
+    out.puzzles = Object.assign({}, a.puzzles, b.puzzles);
     out.achievements = Object.assign({}, a.achievements, b.achievements);
     out.daily = {};
     keys(a.daily, b.daily).forEach(function (k) {

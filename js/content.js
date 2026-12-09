@@ -144,8 +144,14 @@
   var PRACTICE = [
     { id: 'casual', name: 'Casual AI', ai: 1, blurb: 'Learning rival. Room to experiment.' },
     { id: 'steady', name: 'Steady AI', ai: 2, blurb: 'Blocks threats, punishes mistakes.' },
+    { id: 'level-3', name: 'Level 3 AI', ai: 5, blurb: 'Searches 2 moves deep.' },
+    { id: 'level-4', name: 'Level 4 AI', ai: 6, blurb: 'Searches 3 moves deep.' },
+    { id: 'level-5', name: 'Level 5 AI', ai: 7, blurb: 'Searches 4 moves deep.' },
+    { id: 'level-6', name: 'Level 6 AI', ai: 8, blurb: 'Searches 5 moves deep.' },
     { id: 'sharp',  name: 'Sharp AI',  ai: 3, blurb: 'Searches six moves deep.' },
+    { id: 'level-8', name: 'Level 8 AI', ai: 9, blurb: 'Searches 7 moves deep.' },
     { id: 'master', name: 'Master AI', ai: 4, blurb: 'Eight moves deep. No mercy.' },
+    { id: 'level-10', name: 'Level 10 AI', ai: 10, blurb: 'Searches 9 moves deep.' },
     { id: 'local',  name: 'Two players (local)', ai: 0, blurb: 'Pass-and-play on one device.' }
   ];
 

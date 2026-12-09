@@ -1,0 +1,74 @@
+# viewport 390x844
+until 600 Make four in a row
+frames 24
+touch =Puzzles
+until 200 500 positions from quick wins to longer tactics
+expect 0 of 160 solved
+frames 15
+save pack-picker
+touch =Puzzle 1
+until 180 =Your turn
+frames 24
+touch Hint (H)
+until 180 Hint: column 4
+expect Column 4, 0 of 6 filled, drops into row 1 (hint)
+frames 12
+save one-hint
+touch Column 4,
+until 180 Puzzle solved
+expect =Puzzle 1
+frames 12
+save one-solved
+touch =Puzzles
+until 180 ✓ Puzzle 1
+expect 1 of 160 solved
+frames 15
+save one-mark
+touch =Win in one drop
+frames 12
+touch =Win in 3 drops
+until 180 =Puzzle 301
+expect 0 of 100 solved
+frames 15
+touch =Puzzle 301
+until 180 =Your turn
+frames 20
+save three-opening
+touch Column 1,
+until 180 Try another line
+expect =Puzzle 301
+expect This line cannot win within the drop limit.
+frames 18
+save three-failure
+touch =Play again
+until 180 =Your turn
+expect Column 1, 0 of 6 filled
+frames 20
+save three-retry
+touch Column 3,
+frames 60
+until 180 =Your turn
+expect Column 6, 2 of 6 filled
+expect Column 3, 2 of 6 filled
+save three-first-defense
+touch Column 3,
+frames 60
+until 180 =Your turn
+expect Column 3, 4 of 6 filled
+save three-second-defense
+touch Column 2,
+until 180 Puzzle solved
+expect =Puzzle 301
+frames 20
+save three-solved
+touch =Puzzles
+until 180 ✓ Puzzle 301
+expect 1 of 100 solved
+frames 15
+save three-mark
+swipe 52% 87% 52% 40% 22
+frames 30
+until 120 =Back
+save pack-scroll-end
+touch =Back
+until 120 Make four in a row

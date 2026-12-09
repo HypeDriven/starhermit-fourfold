@@ -1,6 +1,6 @@
 # Fourfold — Game Design Document (running spec)
 
-**Status:** running specification. Present tense; describes the game as it ships: a StarHermit engine script game (engine 1.55.0, host API 1.55), played natively by the StarHermit client and in browsers by the engine's web runtime. Design intent that the code does not yet implement is collected in the final section only.
+**Status** — StarHermit engine 1.59.0, host API 1.59, played natively by the StarHermit client and in browsers by the engine's web runtime. The final section lists design ideas that are still open.
 
 ## 1. Overview
 
@@ -9,18 +9,18 @@
 | | |
 |---|---|
 | Genre | Turn-based alignment / connection game |
-| Players | 1 vs AI (four levels), 2 local pass-and-play, one 3-player table vs two AIs |
+| Players | One player vs AI (ten levels), two players on one device, one three-player table vs two AIs |
 | Session | 1–4 minutes per board; Journey stages chain with a Next button |
 | Platforms | The StarHermit client (Windows, natively) and desktop and mobile browsers (the engine's web runtime: `index.html` is the loader `npm run package` writes), portrait and landscape; keyboard, mouse, touch and gamepad |
 | Rendering | `starhermit:scene` (three.js-like): an orthographic view of the slab framed into the board region; every control is `starhermit:ui` (immediate mode), the columns are UI widgets laid over the board |
 | Persistence | The engine's game save (`starhermit:storage` `saves`, schema 1: settings, progress, one resumable game) on the device and, signed in, in the player's cloud slot |
-| Server | `score-script.js` platform script (leaderboard posts only, server-authoritative range check); `server.js` local static host + `/api/health`; no authoritative play |
+| Server | `score-script.js` runs ranked matches and accepts solo leaderboard posts. Packaging bundles the shared rules with `tools/server-entry.js`. `server.js` is the local static host. |
 
 File map (what the package and the tests load):
 
 | Path | Responsibility |
 |---|---|
-| `starhermit.txt` | Manifest: name, owner, `server=score-script.js`, cover, `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.55.0`, `engine.minor=55`, `engine.capabilities=platform,storage,clipboard`, `control.*` and `engine.gamepad.*` per action |
+| `starhermit.txt` | Manifest: name, owner, `server=score-script.js`, cover, `launch=index.html`, `engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.59.0`, `engine.minor=59`, `engine.capabilities=platform,storage,clipboard`, `control.*` and `engine.gamepad.*` per action |
 | `index.html`, `starhermit-files.json` | The engine's web loader and the package's file index (written by `npm run package`; never edited) |
 | `native/main.ts` | Entry: lifecycle (start, suspend, resume, quit), actions (keys and pads), the frame (look per graphics tier, preferences, audio, screens, board) |
 | `native/app.ts` | Controller: screen state, sessions (start from a stable key, replay a saved log), the game clock, the AI turn, undo, hints, restart, resign, lessons, results, progression, achievements, the resumable save, the status line |
@@ -34,7 +34,7 @@ File map (what the package and the tests load):
 | `js/rng.js` | mulberry32 PRNG, FNV-1a string hash, four named streams per master seed |
 | `js/rules.js` | Pure rules engine: `createGame`, `legalActions`, `applyCommand`, scoring, stars, serialize/replay/hash |
 | `js/content.js` | Player identities, 5 themes, 6 lessons, 42 journey stages, 5 practice presets, 7 challenges, daily generator, achievements, offline validator |
-| `js/ai.js` | Four AI levels and the hint search; deterministic per (state, level, seed) |
+| `js/ai.js` | Ten AI levels and the hint search, deterministic per state, level, and seed |
 | `js/store.js` | The progress document: defaults, forward merge, the old cloud text, `mergeStores` |
 | `assets/strings.json` | Translation tables (nine locales) for the engine's `strings`; account lines are its `starhermit.*` strings |
 | `assets/ui-style.json` (from `tools/ui-style.css`) | The UI styles converted with `starhermit css` (`npm run css`) |
@@ -99,7 +99,9 @@ Worked example — Journey 24 "Timed Mastery" (`par.moves` 12, `timeLimitSec` 12
 
 | Mode | Entry | Content | Assists | Progress recorded |
 |---|---|---|---|---|
-| Play (practice) | Title → Play | Casual, Steady, Sharp, Master AI; Two players (local) | Undo + hint | `stats` only; random seed |
+| Play (practice) | Title → Play | Classic 7×6 or wide 8×7. Ten AI levels or two players on one device | Undo + hint | `stats` only; random seed |
+| Online play | Title → Online play | Classic 7×6 against a queued opponent or an invited friend | Ranked, one minute per turn | Public Elo, games and wins |
+| Puzzles | Title → Puzzles | 500 distinct positions with forced wins in one to five drops | Optional proof-based hints, toughest scripted defense | Solved puzzle IDs |
 | Journey | Title → Journey | 42 authored 7x6 stages | Undo + hint | best stars per stage; mastery gating |
 | Daily board | Title → Daily board | one config per UTC date | none | `daily[date] = {score, won}` (overwritten on replay) |
 | Challenges | Title → Challenges | 7 authored rule variants | per challenge | best winning score per challenge |
@@ -239,14 +241,14 @@ Every player-facing string ships in nine locales: **en-US, en-GB, es-419, es-ES,
 | Cloud save | Yes | The progress document is the game's save (`saves`, schema 1) on the device and in the cloud slot; another device's copy is merged in (`onConflict`, `onStatus`: `mergeStores` — the higher stars per stage and best per challenge, the union of lessons, achievements and dailies with the higher score per date, the larger play/win/best-streak counts, this device's settings, current streak and game in progress). The browser build's slot (the JS SDK's `saveJSON` of the same document under `game:<slug>`) shows as foreign, is merged in and replaced once (`replaceForeign`); Settings › Data shows the sync state |
 | Settings | Migrated | The browser build's account settings (`volume`, `muted`, `reducedMotion`, `highContrast`, `largeText`, `ui.language`, `audio.options`) are the runtime's Options now and are removed from the account once read; the game keeps no settings of its own |
 | Controls | Yes | `control.*` / `engine.gamepad.*` actions, rebound in the runtime's Options |
-| Leaderboards | Yes (signed in) | every finished game against the AI (practice, journey, daily, challenge; not pass-and-play or lessons) opens a practice session whose socket carries `{type: 'result', scores: {'high-score': n}}`; `score-script.js` range-checks it (integer, 0–10,000) and posts it, and the results sheet shows "Leaderboard rank: #N" (or "Score posted…" / "Score not posted…"). Results come only from the server script (user decision 2026-10-27); local bests stay in the save |
+| Leaderboards | Yes | Solo AI results post to High score through a practice session. Hosted results publish Elo and update the Online games and Online wins boards. Fourfold uses the latter two boards for public profiles from the Elo leaderboard. |
 | Achievements | Local | five flags in the save; no platform unlock path |
 | Platform time | Yes | the Daily board's UTC date (`serverNow()`, the device clock as fallback) |
-| Sessions, invitations, matchmaking, chat, rooms | No | Two-player mode is pass-and-play on one device (not recorded); `score-script.js` only accepts leaderboard results |
+| Sessions, invitations, matchmaking | Yes | StarHermit seats online players and authenticates commands. The server applies the shared rules, handles timeouts and resignations, and records the outcome. |
 
 ## 13. Technical architecture
 
-- **Boundaries.** `js/rules.js`, `js/content.js`, `js/ai.js`, `js/rng.js` and `js/store.js` are UMD classic scripts with no host access, loaded with `loadClassic` (and by node tests unchanged); `native/app.ts` is the only caller of `applyCommand` and the only writer of the save; `native/render.ts` only receives snapshots (`sync(state)`) and drop events (`dropAnim(col, row)`); the screens read the app's state each frame.
+- **Boundaries.** The shared rules run in the local controller and the server script. Online turns always come from server snapshots. The local controller owns the save and passes snapshots and drop animations to the renderer.
 - **Determinism.** A finished game is fully described by `(cfg, drops)`; `replay` reproduces `hashState`. AI moves are a pure function of `(state, level, rng stream)`: the worker gets the stream's state with the position and returns the stream's state after the search, which the session adopts only when it plays the answer (`tests/store.test.mjs` checks the worker against the main-thread search).
 - **Clock.** The game clock advances in 60 Hz fixed steps: a board's elapsed time runs while the board shows, unpaused, undecided and with no sheet open, and stops while the window is suspended; the time limit is checked every step. The AI's thinking pause runs on the same clock, so checks are deterministic.
 - **Persistence.** The document `{v, settings, journey, challenges, lessons, daily, stats, achievements, save}` is loaded with a forward merge onto defaults (`js/store.js`), so a partial or older document never crashes start-up; another `v` resets it. The resumable game is `{key, seed, drops after preset, elapsedMs}`, rebuilt through `applyCommand`, saved after every drop, on pause, suspend and quit. "Erase progress" (Settings › Data, confirmed inline) resets it on the device and in the cloud.
@@ -276,7 +278,7 @@ No 3D model is used: discs and slab are procedural so themes can recolour them.
 
 ## 16. Known limitations
 
-- `score-script.js` only range-checks posted scores (the client's total); nothing about a game is authoritative or shared. Two-player play is same-device only and not recorded.
+- Solo scores are range-checked when posted. Ranked two-player results come from the server rules.
 - Achievements are stored but no screen lists them; the only visible progress is the title stats line, journey stars and challenge bests.
 - `THEMES[].unlockStars` is never read: themes are assigned by content, not unlocked.
 - The Daily overwrites the day's record on replay (no "first attempt counts").
@@ -307,9 +309,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 Cosmetic particle emitters use native GPU particles with automatic CPU fallback on devices or graphics tiers without GPU particle support.
 
-## Engine 1.55.0
+## Engine 1.59.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses WebGPU or WebGL 2. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -319,4 +321,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+Fourfold's AI and hints use the engine worker, which can run on a dedicated browser thread. Graphics Options offers Auto and Custom modes. Auto uses the measured device budget to choose the graphics settings.

@@ -35,13 +35,20 @@ onStart(() => {
   audio.loadSfx();
   ai.warm();
   A.go("title");
+  A.openOnlineLaunch();
 });
 function applyPrefs(): void {
   render.setReducedMotion(preferences().reducedMotion);
   render.setHighContrast(A.highContrast());
 }
 onPreferencesChange(applyPrefs);
-onSessionEnded(() => { app.notice = T("starhermit.signedOut"); });
+onSessionEnded(() => {
+  if (A.session?.remoteSeat || app.screen === "online") A.go("title");
+  app.notice = T("starhermit.signedOut");
+});
+platform.onPlayer((signedIn) => {
+  if (signedIn && app.screen === "online") A.openOnlineLobby();
+});
 
 let hidden = false;
 onSuspend(() => { hidden = true; audio.setSuspended(true); A.onSuspend(); platform.flush(); });

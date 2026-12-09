@@ -12,24 +12,31 @@
 // thinking pause and the time limit pause while the window is suspended and
 // are deterministic in checks.
 import { clipboard, preferences } from "starhermit:engine";
+import { launchContext, sessions } from "starhermit:platform";
 import * as ui from "starhermit:ui";
 import { Content, RNG, Rules, type Cfg, type Doc, type Rng, type State, type Theme } from "./classic.ts";
 import { N, T } from "./i18n.ts";
 import * as audio from "./audio.ts";
 import * as ai from "./ai.ts";
+import * as online from "./online.ts";
+import { PUZZLE_PAGE_SIZE, puzzles, type Puzzle, type PuzzleMove } from "./puzzles.ts";
 import * as platform from "./platform.ts";
 import * as render from "./render.ts";
 
 const AI_DELAY_MS = 420;
 const UNDO_LIMIT = 80;
 
-export type Screen = "title" | "practice" | "journey" | "challenges" | "learn" | "play" | "settings" | "help";
+export type Screen = "title" | "practice" | "online" | "puzzles" | "journey" | "challenges" | "learn" | "play" | "settings" | "help";
 export interface Session {
   key: string; cfg: Cfg; state: State; aiLevel: number; rng: Rng; history: string[];
   paused: boolean; over: boolean; elapsedMs: number; hintCol: number; lessonDrops: number[];
   clockWarned: boolean; theme: Theme;
   /** Results shown for a lesson goal (no score breakdown). */
   lessonDone: boolean;
+  remoteSeat?: number;
+  puzzlePlan?: PuzzleMove[];
+  puzzleReply?: { col: number; due: number };
+  puzzleOutcome?: "solved" | "missed";
 }
 
 export const app = {
@@ -48,6 +55,9 @@ export const app = {
   lbLine: null as string | null,
   /** The column the pointer or focus is on (the hover tint and ghost disc). */
   hoverCol: -1,
+  widePractice: false,
+  puzzleBand: 0,
+  puzzlePage: 0,
 };
 export let session: Session | null = null;
 
@@ -69,7 +79,15 @@ export function playerColor(p: number): number {
   const pl = Content.PLAYERS[p] ?? Content.PLAYERS[1]!;
   return highContrast() ? pl.colorHC : pl.color;
 }
-export function playerName(p: number): string { const n = Content.PLAYERS[p]?.name; return n ? T(n) : T("Player {n}", { n: p }); }
+export function playerName(p: number): string {
+  if (session?.remoteSeat && p > 0) {
+    if (p === session.remoteSeat) return T("You");
+    const rival = online.link.view?.players[p - 1];
+    return rival?.name || T("Rival");
+  }
+  const name = Content.PLAYERS[p]?.name;
+  return name ? T(name) : T("Player {n}", { n: p });
+}
 export function playerIcon(p: number): string { return Content.PLAYERS[p]?.icon ?? "●"; }
 
 function announceSR(text: string): void {
@@ -89,6 +107,16 @@ export function configFor(key: string, seed?: number): Cfg | null {
   if (kind === "journey") { const s = Content.JOURNEY.find((j) => j.id === id); return s ? clone(s) : null; }
   if (kind === "challenge") { const c = Content.CHALLENGES.find((j) => j.id === id); return c ? clone(c) : null; }
   if (kind === "daily") return Content.dailyConfig(id);
+  if (kind === "puzzle") {
+    const puzzle = puzzles().find((p) => p.id === id);
+    if (!puzzle) return null;
+    return {
+      id, name: "Puzzles", kind, seed: Number(id),
+      board: { cols: 7, rows: 6 }, connect: 4, players: 2, bannedCols: [], preset: puzzle.preset,
+      ai: 0, moveLimit: puzzle.drops, timeLimitSec: 0, par: { moves: 0, timeSec: 0 },
+      mechanics: { undo: false, hint: true }, theme: "glacier", puzzle,
+    };
+  }
   if (kind === "lesson") {
     const l = Content.LESSONS.find((x) => x.id === id);
     if (!l) return null;
@@ -101,13 +129,16 @@ export function configFor(key: string, seed?: number): Cfg | null {
     };
   }
   if (kind === "practice") {
-    const p = Content.PRACTICE.find((x) => x.id === id);
+    const [opponent, layout, extra] = parts.slice(1);
+    if (extra !== undefined || (layout !== undefined && layout !== "wide")) return null;
+    const p = Content.PRACTICE.find((x) => x.id === opponent);
     if (!p) return null;
     return {
       id: "practice-" + p.id, name: p.name, kind: "practice",
       // A fresh seed per board (the browser build's Math.random seed; Restart re-rolls it).
       seed: seed == null ? (Math.random() * 0xffffffff) >>> 0 : seed,
-      board: { cols: 7, rows: 6 }, connect: 4, players: 2, bannedCols: [],
+      board: layout === "wide" ? { cols: 8, rows: 7 } : { cols: 7, rows: 6 },
+      connect: 4, players: 2, bannedCols: [],
       preset: [], ai: p.ai, moveLimit: 0, timeLimitSec: 0, par: { moves: 0, timeSec: 0 },
       mechanics: { undo: true, hint: true }, theme: "glacier",
     };
@@ -118,11 +149,90 @@ export function configFor(key: string, seed?: number): Cfg | null {
 // ------------------------------------------------------------------ screens
 export function go(screen: Screen): void {
   if (screen !== "play") stopAI();
+  if (app.screen === "online" && screen !== "online" && screen !== "play") {
+    online.closeLobby(online.lobby.searching);
+    online.closeLink();
+  }
+  if (screen === "title" && session?.remoteSeat) {
+    online.closeLink();
+    session = null;
+  }
   app.screen = screen;
   app.openedAt = clock.frame;
   app.confirmErase = false;
   if (screen !== "play") app.hoverCol = -1;
   render.setVisible(screen === "play");
+}
+
+export function openOnlineLobby(): void {
+  if (session?.remoteSeat) {
+    online.closeLink();
+    session = null;
+  }
+  app.overlay = null;
+  go("online");
+  online.enterLobby((id) => { if (app.screen === "online") openOnlineMatch(id); });
+}
+
+export function openOnlineLaunch(): void {
+  const id = launchContext()?.sessionId;
+  if (!id) return;
+  void sessions.get(id).then((match) => {
+    if (app.screen !== "title" || match?.status !== "active" || match.players.length !== 2) return;
+    openOnlineLobby();
+    openOnlineMatch(id);
+  }).catch(() => {});
+}
+
+export function openOnlineMatch(id: string): void {
+  if (online.link.sessionId) return;
+  const connectionError = "Online play could not complete that action. Try again.";
+  function fail(stopped: boolean): void {
+    if (stopped || !session?.remoteSeat) {
+      online.closeLink();
+      openOnlineLobby();
+      online.lobby.notice = connectionError;
+    } else announce(T("Online play could not complete that action. Try again."), true);
+  }
+  try {
+    online.connect(id, (view, remoteSeat) => {
+      if (!session?.remoteSeat) {
+        const cfg = view.board.cfg;
+        session = {
+          key: id, cfg, state: view.board, aiLevel: 0, rng: RNG.derive(cfg.seed, RNG.STREAM_AI), history: [],
+          paused: false, over: false, elapsedMs: 0, hintCol: -1, lessonDrops: [], clockWarned: false,
+          theme: themeFor(cfg.theme), lessonDone: false, remoteSeat,
+        };
+        online.closeLobby(online.lobby.searching);
+        render.setTheme(session.theme);
+        render.clearAnims();
+        setStatus("");
+        go("play");
+      }
+      const s = session;
+      if (s.over) return;
+      const lastDrop = view.board.turn === s.state.turn + 1 ? view.board.drops.at(-1) : undefined;
+      s.state = view.board;
+      render.sync(s.state);
+      if (lastDrop !== undefined) {
+        render.dropAnim(lastDrop, s.state.heights[lastDrop]! - 1);
+        play("drop");
+      }
+      if (s.state.terminal) {
+        s.over = true;
+        s.paused = false;
+        play(s.state.terminal.winner === 0 ? "draw" : s.state.terminal.reason === Rules.TERMINAL.LINE ? "win" : "resigned");
+        if (app.screen !== "play") go("play");
+        openOverlay("results");
+        announceSR(outcomeHeadline(s.state).text);
+      }
+    }, fail);
+  } catch { fail(true); }
+}
+
+export function canDrop(s: Session): boolean {
+  if (s.remoteSeat) return online.link.connected && s.state.current === s.remoteSeat;
+  return s.state.current === 1 || (!s.cfg.puzzle && s.aiLevel === 0);
 }
 
 // ------------------------------------------------------------------ session
@@ -137,6 +247,7 @@ export function startSession(key: string, opts: { seed?: number; drops?: number[
     key, cfg, state, aiLevel: cfg.ai || 0, rng: RNG.derive(cfg.seed, RNG.STREAM_AI), history: [],
     paused: false, over: false, elapsedMs: 0, hintCol: -1, lessonDrops: [], clockWarned: false,
     theme: themeFor(cfg.theme), lessonDone: false,
+    puzzlePlan: cfg.puzzle?.plan,
   };
   // Replaying a saved command log rebuilds an interrupted game exactly.
   if (opts.drops && opts.drops.length) {
@@ -163,7 +274,7 @@ export function startSession(key: string, opts: { seed?: number; drops?: number[
 
 /** The clock runs while the board shows, unpaused and undecided. */
 function clockRunning(): boolean {
-  return !!session && app.screen === "play" && !session.over && !session.paused && !app.overlay;
+  return !!session && !session.remoteSeat && app.screen === "play" && !session.over && !session.paused && !app.overlay;
 }
 export function elapsedMs(): number { return session ? session.elapsedMs : 0; }
 
@@ -185,6 +296,12 @@ export function tick(stepMs: number): void {
     // One warning tick when a timed board enters its last ten seconds.
     if (limit > 0 && !s.clockWarned && limit * 1000 - s.elapsedMs <= 10000) { s.clockWarned = true; play("clock-warning"); }
   }
+  if (s.puzzleReply && !s.paused && !s.over && app.screen === "play" && clock.ms >= s.puzzleReply.due) {
+    const reply = s.puzzleReply;
+    s.puzzleReply = undefined;
+    applyDrop(reply.col);
+    return;
+  }
   aiStep();
 }
 
@@ -193,11 +310,25 @@ export function tick(stepMs: number): void {
 export function humanDrop(col: number): void {
   const s = session;
   if (!s || s.over || s.paused || app.overlay) return;
-  if (s.state.current !== 1 && s.aiLevel > 0) { play("out-of-turn"); return; }
+  if (!canDrop(s)) { play("out-of-turn"); return; }
+  if (s.remoteSeat) {
+    if (!online.command("drop", col)) play("out-of-turn");
+    return;
+  }
   const lesson = s.cfg.lesson;
   if (lesson && lesson.onlyCols && lesson.onlyCols.indexOf(col) === -1) {
     play("bad-column");
     announce(T("This lesson wants column {n}.", { n: lesson.onlyCols[0]! + 1 }), true);
+    return;
+  }
+  if (s.puzzlePlan) {
+    const move = s.puzzlePlan.find((step) => step.col === col);
+    const turn = s.state.turn;
+    applyDrop(col);
+    if (s.over || turn === s.state.turn) return;
+    if (!move || move.reply === null || !move.next) { finishPuzzle(s, false); return; }
+    s.puzzlePlan = move.next;
+    s.puzzleReply = { col: move.reply, due: clock.ms + (reducedMotion() ? 120 : AI_DELAY_MS) };
     return;
   }
   applyDrop(col);
@@ -212,6 +343,7 @@ function applyDrop(col: number): void {
   if (!res.ok) { announce(reasonText(res.reason || ""), true); return; }
   s.history.push(before);
   if (s.history.length > UNDO_LIMIT) s.history.shift();
+  if (s.hintCol >= 0) setStatus("");
   s.hintCol = -1;
   cancelHint();
   if (player === 1) s.lessonDrops.push(col);
@@ -296,7 +428,16 @@ export function hint(): void {
   const s = session;
   if (!s || s.over || s.paused || app.overlay) return;
   if (!s.cfg.mechanics.hint) { announce(T("Hints are disabled in this mode."), true); return; }
-  if (s.state.current !== 1 && s.aiLevel > 0) return;
+  if (!canDrop(s)) return;
+  if (s.puzzlePlan) {
+    const next = s.puzzlePlan[0];
+    if (next) {
+      s.hintCol = next.col;
+      play("hint");
+      announce(T("Hint: column {n}.", { n: next.col + 1 }));
+    }
+    return;
+  }
   if (cancelHintJob) return;
   const turn = s.state.turn;
   cancelHintJob = ai.request("hint", s.state, 0, s.rng, (col, next) => {
@@ -313,6 +454,10 @@ export function hint(): void {
 export function resign(): void {
   const s = session;
   if (!s || s.over) return;
+  if (s.remoteSeat) {
+    if (online.command("resign")) closePause();
+    return;
+  }
   app.overlay = null;
   s.paused = false;
   const res = Rules.applyCommand(s.state, { type: "resign", player: 1, elapsedMs: Math.floor(s.elapsedMs) });
@@ -323,6 +468,10 @@ export function resign(): void {
 export function restart(): void {
   const s = session;
   if (!s) return;
+  if (s.remoteSeat) {
+    if (s.over) openOnlineLobby();
+    return;
+  }
   const key = s.key, seed = s.cfg.seed;
   app.overlay = null;
   startSession(key, { seed: key.indexOf("practice:") === 0 ? undefined : seed });
@@ -331,6 +480,10 @@ export function restart(): void {
 // ------------------------------------------------------------------ results
 function finishGame(): void {
   const s = session!;
+  if (s.cfg.puzzle) {
+    finishPuzzle(s, s.state.terminal?.winner === 1);
+    return;
+  }
   stopAI();
   cancelHint();
   s.over = true;
@@ -358,6 +511,31 @@ function finishGame(): void {
   showResults();
 }
 
+function finishPuzzle(s: Session, solved: boolean): void {
+  s.over = true;
+  s.puzzleReply = undefined;
+  s.puzzleOutcome = solved ? "solved" : "missed";
+  if (solved && !doc().puzzles[s.cfg.id]) {
+    doc().puzzles[s.cfg.id] = true;
+    saveStore();
+  }
+  openOverlay("results");
+  announceSR(solved ? T("Puzzle solved") : s.state.terminal ? T("Try another line") : T("This line cannot win within the drop limit."));
+}
+
+export function nextPuzzle(): Puzzle | null {
+  if (session?.puzzleOutcome !== "solved") return null;
+  const current = session.cfg.puzzle;
+  return current ? puzzles().find((p) => Number(p.id) === Number(current.id) + 1) ?? null : null;
+}
+
+export function startPuzzle(puzzle: Puzzle): void {
+  app.puzzleBand = puzzle.drops - 1;
+  const index = puzzles().filter((p) => p.drops === puzzle.drops).findIndex((p) => p.id === puzzle.id);
+  app.puzzlePage = Math.floor(Math.max(0, index) / PUZZLE_PAGE_SIZE);
+  startSession(`puzzle:${puzzle.id}`);
+}
+
 function grantAchievements(won: boolean): void {
   const store = doc();
   const a = store.achievements;
@@ -372,6 +550,12 @@ export function outcomeHeadline(st: State): { text: string; cls: "" | "win" | "l
   const t = st.terminal;
   if (!t) return { text: T("Game paused"), cls: "" };
   if (t.reason === Rules.TERMINAL.FULL) return { text: T("Board full — a draw"), cls: "" };
+  if (session?.remoteSeat) {
+    const winner = t.winner === session.remoteSeat;
+    if (t.reason === Rules.TERMINAL.RESIGN) return { text: T(winner ? "Opponent resigned" : "You resigned"), cls: winner ? "win" : "loss" };
+    if (t.reason === Rules.TERMINAL.TIME) return { text: T(winner ? "Opponent ran out of time" : "Time up"), cls: winner ? "win" : "loss" };
+    return { text: winner ? T("You made four") : T("{name} made four", { name: playerName(t.winner) }), cls: winner ? "win" : "loss" };
+  }
   if (t.winner === 1) return { text: T("You made four"), cls: "win" };
   if (t.reason === Rules.TERMINAL.RESIGN) return { text: T("You resigned"), cls: "loss" };
   if (t.reason === Rules.TERMINAL.TIME) return { text: T("Time up"), cls: "loss" };
@@ -438,8 +622,8 @@ function checkLessonGoal(): boolean {
 // ------------------------------------------------------------------ save / resume
 function persistSave(): void {
   const s = session;
-  if (!s || s.over) return;
-  if (s.cfg.kind === "lesson") return;   // lessons restart cheaply
+  if (!s || s.over || s.remoteSeat) return;
+  if (s.cfg.lesson || s.cfg.puzzle) return;
   doc().save = {
     key: s.key, seed: s.cfg.seed,
     drops: s.state.drops.slice(s.state.initialDrops),
@@ -487,7 +671,7 @@ export function leaveGame(): void {
   stopAI();
   app.overlay = null;
   if (session) session.paused = false;
-  go("title");
+  go(session?.cfg.puzzle ? "puzzles" : "title");
 }
 export function pauseSettings(): void {
   app.overlay = null;
@@ -511,7 +695,7 @@ export function resultsNext(): void {
   app.overlay = null;
   if (n) startSession("journey:" + n.id); else go("title");
 }
-export function resultsMenu(): void { app.overlay = null; go("title"); }
+export function resultsMenu(): void { app.overlay = null; go(session?.cfg.puzzle ? "puzzles" : "title"); }
 
 // ------------------------------------------------------------------ menus
 export function titleStats(): string {
@@ -540,6 +724,6 @@ export function eraseProgress(): void {
 }
 /** A game in progress that just lost the window: the pause sheet (the old tab-hidden pause). */
 export function onSuspend(): void {
-  if (app.screen === "play" && session && !session.over) openPause();
+  if (app.screen === "play" && session && !session.over && !session.remoteSeat) openPause();
   persistSave();
 }

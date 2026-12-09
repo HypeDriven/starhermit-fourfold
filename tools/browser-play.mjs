@@ -54,9 +54,9 @@ const { launchChrome } = await import(gpuChrome);
 const { browser, gpu, close } = await launchChrome(chromium);
 console.log(`# chrome on ${gpu}`);
 const dpr = 3;
-// Title (Help, Settings, Play: Tab ×3, Enter) → Play (Help, Settings, Casual, Steady: Tab ×4, Enter).
+// Title (Help, Settings, Play: Tab ×3, Enter) → Play (Help, Settings, board size, local, Casual, Steady).
 const start = [['shot', 'title'], ['key', 'Tab'], ['key', 'Tab'], ['key', 'Tab'], ['key', 'Enter'], ['wait', 1200], ['shot', 'practice'],
-  ...Array(4).fill(['key', 'Tab']), ['key', 'Enter'], ['wait', 2000], ['key', 'Digit4'], ['wait', 2500], ['shot', 'board']];
+  ...Array(6).fill(['key', 'Tab']), ['key', 'Enter'], ['wait', 2000], ['key', 'Digit4'], ['wait', 2500], ['shot', 'board']];
 const end = [['key', 'KeyH'], ['wait', 2000], ['shot', 'hint'], ['key', 'Escape'], ['wait', 800], ['shot', 'pause'],
   ['key', 'Tab'], ['key', 'Tab'], ['key', 'Tab'], ['key', 'Enter'], ['wait', 2500], ['shot', 'results']];
 const keys = [['key', 'ArrowRight'], ['wait', 300], ['key', 'Enter'], ['wait', 2500], ['shot', 'arrows']];

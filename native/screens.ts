@@ -30,12 +30,15 @@ import { openLocalizedOptions as __l10nOptions } from "./l10n/menu.ts";
 // buttons' aria-labels), so pointer, touch, keyboard focus, Enter, the
 // gamepad and screen readers all drive the same targets.
 import { frame } from "starhermit:engine";
+import { player } from "starhermit:platform";
 import * as draw from "starhermit:draw";
 import * as ui from "starhermit:ui";
 import { Content, Rules } from "./classic.ts";
 import { N, T } from "./i18n.ts";
 import * as render from "./render.ts";
 import * as platform from "./platform.ts";
+import * as online from "./online.ts";
+import { PUZZLE_PAGE_SIZE, puzzles } from "./puzzles.ts";
 import * as A from "./app.ts";
 import { app } from "./app.ts";
 import { PAGE_BG } from "./style.ts";
@@ -89,9 +92,9 @@ function header(): void {
   ui.row("app-header", () => {
     lbl("▮", "mark");
     ui.style(__l10nStyle("wordmark")).label("FOURFOLD");
-    if (platform.signedIn()) {
+    if (platform.signedIn() && VW > 430) {
       const name = platform.displayName() || T("starhermit.signIn");
-      ui.style(__l10nStyle("acct"), __l10nStyle({ text: { overflow: "ellipsis" }, width: Math.min(260, VW * 0.38) })).label(name);
+      ui.style(__l10nStyle("acct"), __l10nStyle({ text: { overflow: "ellipsis" }, width: Math.min(260, VW - 340) })).label(name);
     }
     ui.spacer();
     if (btn("hdr-help", T("Help and rules"), "btn-icon", { content: () => lbl("?", "text") })) A.go("help");
@@ -123,7 +126,12 @@ function titleScreen(): void {
     para(A.titleStats(), w, "status");
     const resume = A.resumeLabel();
     if (resume && btn("resume", resume, "btn-primary", {}, w)) A.resumeSaved();
-    if (btn("play", T("Play"), "btn-primary", {}, w)) A.go("practice");
+    ui.row("primary-modes", () => {
+      const width = (w - 10) / 2;
+      if (btn("play", T("Play"), "btn-primary", {}, width)) A.go("practice");
+      if (btn("puzzles", T("Puzzles"), "btn", {}, width)) A.go("puzzles");
+    }, { spacing: 10, width: w });
+    if (btn("online", T("Online play"), "btn", {}, w)) A.openOnlineLobby();
     const gap = 10;
     const cols = Math.max(1, Math.min(4, Math.floor((w + gap) / (210 + gap))));
     const cw = (w - gap * (cols - 1)) / cols;
@@ -145,9 +153,132 @@ function practiceScreen(): void {
   screen("practice", 840, (w) => {
     ui.style(__l10nStyle("h2")).heading(T("Play"));
     para(T("Pick an opponent. Undo and hints are available; nothing here is ranked."), Math.min(w, 660), "lede");
+    ui.row("practice-board", () => {
+      const label = T("Board size");
+      lbl(label, "meta");
+      app.widePractice = ui.style(__l10nStyle({ width: 110 })).id("practice-board-size")
+        .select(label, app.widePractice ? 1 : 0, ["7×6", "8×7"]) === 1;
+    }, { spacing: 12, align: "center" });
+    function choose(p: (typeof Content.PRACTICE)[number], width: number, rank?: number): void {
+      const blurb = rank && !p.id.startsWith("level-") ? `${rank}/10 · ${T(p.blurb)}` : T(p.blurb);
+      if (card(`practice-${p.id}`, T(p.name), blurb, width)) {
+        A.startSession(`practice:${p.id}${app.widePractice ? ":wide" : ""}`);
+      }
+    }
+    const local = Content.PRACTICE.find((p) => p.ai === 0);
+    if (local) choose(local, w);
+    const opponents = Content.PRACTICE.filter((p) => p.ai > 0);
     ui.column("practice-list", () => {
-      for (const p of Content.PRACTICE) if (card(`practice-${p.id}`, T(p.name), T(p.blurb), w)) A.startSession("practice:" + p.id);
+      const columns = w >= 520 ? 2 : 1;
+      const gap = 10;
+      const width = (w - gap * (columns - 1)) / columns;
+      for (let i = 0; i < opponents.length; i += columns) {
+        ui.row(`opponents-${i}`, () => opponents.slice(i, i + columns).forEach((p, j) => choose(p, width, i + j + 1)), { spacing: gap, width: w });
+      }
     }, { spacing: 10, width: w });
+    back();
+  });
+}
+
+function onlineRecord(w: number, rating: number | undefined, games: number | null, wins: number | null): void {
+  para(`${T("Rating")} ${rating ?? "—"} · ${T("Games played")} ${games ?? "—"} · ${T("Wins")} ${wins ?? "—"}`, w, "status");
+}
+
+function puzzlesScreen(): void {
+  const deck = puzzles();
+  const solved = A.doc().puzzles;
+  screen("puzzles", 720, (w) => {
+    ui.style(__l10nStyle("h2")).heading(T("Puzzles"));
+    para(T("500 positions from quick wins to longer tactics"), w, "lede");
+    const bands = [T("Win in one drop"), ...[2, 3, 4, 5].map((n) => T("Win in {n} drops", { n }))];
+    ui.row("puzzle-difficulty", () => {
+      const label = T("Drop limit");
+      lbl(label, "meta");
+      const band = ui.style(__l10nStyle({ width: Math.min(w * 0.55, 250) })).id("puzzle-band").select(label, app.puzzleBand, bands);
+      if (band !== app.puzzleBand) {
+        app.puzzleBand = band;
+        app.puzzlePage = 0;
+      }
+    }, { spacing: 12, align: "center" });
+    const entries = deck.filter((puzzle) => puzzle.drops === app.puzzleBand + 1);
+    para(T("{done} of {total} solved", { done: entries.filter((puzzle) => solved[puzzle.id]).length, total: entries.length }), w, "status");
+    const pages = Math.ceil(entries.length / PUZZLE_PAGE_SIZE);
+    const page = Math.min(Math.max(0, app.puzzlePage), pages - 1);
+    const gap = 8;
+    const columns = Math.max(2, Math.floor((w + gap) / (118 + gap)));
+    const width = (w - gap * (columns - 1)) / columns;
+    ui.grid(T("Puzzles"), () => {
+      for (const puzzle of entries.slice(page * PUZZLE_PAGE_SIZE, (page + 1) * PUZZLE_PAGE_SIZE)) {
+        const title = T("Puzzle {n}", { n: puzzle.id });
+        if (btn(`puzzle-${puzzle.id}`, solved[puzzle.id] ? `✓ ${title}` : title, "btn", {}, width)) A.startPuzzle(puzzle);
+      }
+    }, { columns, gap, width: w });
+    ui.row("puzzle-pages", () => {
+      if (btn("previous-puzzles", T("Previous"), "btn", { disabled: page < 1 })) app.puzzlePage = page - 1;
+      lbl(`${page + 1} / ${pages}`, "meta");
+      if (btn("next-puzzles", T("Next"), "btn", { disabled: page >= pages - 1 })) app.puzzlePage = page + 1;
+    }, { spacing: 10, align: "center" });
+    back();
+  });
+}
+
+function onlineScreen(): void {
+  const { lobby, link, publicProfile } = online;
+  screen("online", 640, (w) => {
+    ui.style(__l10nStyle("h2")).heading(T("Online play"));
+    if (!platform.signedIn()) {
+      if (btn("online-signin", T("starhermit.signIn"), "btn-primary")) platform.signIn();
+      back();
+      return;
+    }
+    if (link.sessionId) {
+      para(T("Connecting to the match…"), w, "status");
+      back();
+      return;
+    }
+    if (lobby.notice) para(T(lobby.notice), w, "status");
+    if (lobby.record) {
+      const { elo, wins, losses, draws } = lobby.record;
+      onlineRecord(w, elo, wins === undefined || losses === undefined || draws === undefined ? null : wins + losses + draws, wins ?? null);
+    }
+    if (lobby.searching) para(T("Looking for an opponent…"), w, "status");
+    if (btn("online-queue", T(lobby.searching ? "Cancel" : "Find opponent"), "btn-primary", { disabled: lobby.busy }, w)) {
+      if (lobby.searching) online.cancel();
+      else online.queue();
+    }
+    for (const match of lobby.games) {
+      const rival = match.players.find((member) => member.userId !== player()?.userId);
+      if (rival) para(rival.username, w, "text");
+      if (btn(`session-${match.sessionId}`, T("Join match"), "btn", {}, w)) A.openOnlineMatch(match.sessionId);
+    }
+    for (const invitation of lobby.incoming) {
+      const name = lobby.contacts.find((contact) => contact.userId === invitation.from)?.username ?? invitation.from;
+      para(T("Match invitation from {name}", { name }), w, "text");
+      ui.row(`invitation-${invitation.inviteId}`, () => {
+        if (btn(`accept-${invitation.inviteId}`, T("Accept"), "btn", { disabled: lobby.busy })) online.acceptInvite(invitation.inviteId);
+        if (btn(`decline-${invitation.inviteId}`, T("Decline"), "btn-ghost", { disabled: lobby.busy })) online.declineInvite(invitation.inviteId);
+      }, { spacing: 10 });
+    }
+    for (const friend of lobby.contacts) {
+      const pending = lobby.outgoing.some((invitation) => invitation.to === friend.userId);
+      ui.row(`friend-${friend.userId}`, () => {
+        lbl(friend.username);
+        if (btn(`invite-${friend.userId}`, pending ? T("Invite sent") : T("starhermit.invite"), "btn", { disabled: lobby.busy || pending })) {
+          online.sendInvite(friend.userId);
+        }
+      }, { spacing: 10, align: "center" });
+    }
+    if (lobby.ranking.length) {
+      lbl(T("Leaderboard"), "card-title");
+      if (publicProfile.entry) {
+        lbl(publicProfile.entry.displayName, "card-title");
+        onlineRecord(w, publicProfile.entry.score, publicProfile.games, publicProfile.wins);
+      }
+      for (const entry of lobby.ranking) {
+        const title = `${entry.rank}. ${entry.displayName}`;
+        if (card(`rank-${entry.userId}`, title, `${T("Rating")} ${entry.score}`, w)) void online.showProfile(entry);
+      }
+    }
     back();
   });
 }
@@ -266,16 +397,22 @@ function hudPanel(w: number, compact: boolean): void {
   const st = s.state, cfg = s.cfg;
   const p = st.terminal ? (st.terminal.winner || 1) : st.current;
   let turn: string;
-  if (st.terminal) turn = A.outcomeHeadline(st).text;
+  if (s.puzzleOutcome) turn = T(s.puzzleOutcome === "solved" ? "Puzzle solved" : "Try another line");
+  else if (st.terminal) turn = A.outcomeHeadline(st).text;
   else if (s.lessonDone) turn = T("Lesson complete");
+  else if (s.cfg.puzzle) turn = st.current === 1 ? T("Your turn") : T("{name}’s turn", { name: A.playerName(2) });
+  else if (s.remoteSeat) {
+    turn = !online.link.connected ? T("Connection lost") : st.current === s.remoteSeat ? T("Your turn") : T("{name}’s turn", { name: A.playerName(st.current) });
+  }
   else if (s.aiLevel === 0) turn = st.current === 1 ? T("Your turn") : T("{name}’s turn", { name: A.playerName(st.current) });
   else if (st.current === 1) turn = T("Your turn");
   else turn = T("{name} is thinking…", { name: A.playerName(st.current) });
   const meta: [string, string][] = [];
-  if (cfg.timeLimitSec > 0) meta.push([T("Time left"), fmtTime(cfg.timeLimitSec * 1000 - A.elapsedMs())]);
-  else meta.push([T("Time"), fmtTime(A.elapsedMs())]);
+  if (s.remoteSeat) meta.push([T("Time left"), fmtTime((online.link.view?.deadline ?? 0) - platform.nowMs())]);
+  else if (cfg.timeLimitSec > 0) meta.push([T("Time left"), fmtTime(cfg.timeLimitSec * 1000 - A.elapsedMs())]);
+  else if (!cfg.puzzle) meta.push([T("Time"), fmtTime(A.elapsedMs())]);
   if (cfg.moveLimit > 0) meta.push([T("Drops left"), String(Math.max(0, cfg.moveLimit - st.dropsBy[1]!))]);
-  else meta.push([T("Drops"), String(st.dropsBy[1])]);
+  else meta.push([T("Drops"), String(st.dropsBy[s.remoteSeat ?? 1])]);
   if (cfg.par && cfg.par.moves > 0) meta.push([T("Par"), String(cfg.par.moves)]);
   const inner = w - 26;
   ui.column("hud", () => {
@@ -309,6 +446,8 @@ function objectiveText(): string {
   const cfg = A.session!.cfg;
   const goal = T("Connect {n} of your discs in a row.", { n: cfg.connect });
   if (cfg.lesson) return T(cfg.lesson.text);
+  if (cfg.puzzle) return T("Puzzle {n}", { n: cfg.puzzle.id }) + " · " + goal;
+  if (cfg.kind === "online") return goal;
   if (cfg.kind === "challenge") return goal + " " + (cfg.blurb ? T(cfg.blurb) : "");
   if (cfg.moveLimit > 0) return goal + " " + T("Within {n} of your drops.", { n: cfg.moveLimit });
   if (cfg.timeLimitSec > 0) return goal + " " + T("Within {n} seconds.", { n: cfg.timeLimitSec });
@@ -327,8 +466,17 @@ function boardColumns(w: number, h: number | null): void {
     const top = Math.max(0, (first.y - boardRect.y) / SCALE);
     const colH = Math.max(1, first.height / SCALE);
     let hovered = -1, focused = -1;
-    const mine = st.current === 1 || s.aiLevel === 0;
+    const mine = A.canDrop(s);
     const pressed: number[] = [];
+    // Keep the screen-reader board summary behind the interactive columns
+    // in the browser's accessibility tree so it cannot intercept their clicks.
+    const lines: string[] = [];
+    for (let row = st.rows - 1; row >= 0; row--) {
+      const cells: string[] = [];
+      for (let c = 0; c < st.cols; c++) { const v = Rules.cellAt(st, c, row); cells.push(v ? A.playerName(v) : T("empty")); }
+      lines.push(T("Row {n}: {cells}", { n: row + 1, cells: cells.join(", ") }));
+    }
+    ui.id("grid-mirror").target(lines.join(". "), boardRect, { role: "label" });
     ui.row("cols", () => {
       for (let c = 0; c < st.cols; c++) {
         const full = st.heights[c]! >= st.rows;
@@ -354,15 +502,7 @@ function boardColumns(w: number, h: number | null): void {
         if (res.activated && !disabled) pressed.push(c);
       }
     }, { spacing: 0, padding: { start: padStart, top } });
-    // The whole board as text for screen readers (the old #grid-mirror): "Row 6: empty, You, Rival…".
-    const lines: string[] = [];
-    for (let row = st.rows - 1; row >= 0; row--) {
-      const cells: string[] = [];
-      for (let c = 0; c < st.cols; c++) { const v = Rules.cellAt(st, c, row); cells.push(v ? A.playerName(v) : T("empty")); }
-      lines.push(T("Row {n}: {cells}", { n: row + 1, cells: cells.join(", ") }));
-    }
-    ui.id("grid-mirror").target(lines.join(". "), boardRect, { role: "label" });
-    app.hoverCol = hovered >= 0 ? hovered : focused;
+    app.hoverCol = !mine || app.overlay ? -1 : hovered >= 0 ? hovered : focused;
     // Presses act after the frame's widgets are built (a drop changes the board they read).
     if (pressed.length) queueMicrotask(() => A.humanDrop(pressed[0]!));
   }, h == null ? { width: w, grow: 1 } : { width: w, height: h });
@@ -376,20 +516,21 @@ function statusLine(w: number): void {
 
 function tray(w: number, vertical: boolean): void {
   const s = A.session!;
-  const st = s.state;
   const undoOff = s.over || !s.cfg.mechanics.undo || !s.history.length || !!app.overlay;
-  const hintOff = s.over || !s.cfg.mechanics.hint || (st.current !== 1 && s.aiLevel > 0) || !!app.overlay;
+  const hintOff = s.over || !s.cfg.mechanics.hint || !A.canDrop(s) || !!app.overlay;
   const items: [string, string, boolean, () => void][] = [
     ["tray-undo", T("Undo") + " (U)", undoOff, () => A.undo()],
     ["tray-hint", T("Hint") + " (H)", hintOff, () => A.hint()],
     ["tray-restart", T("Restart") + " (R)", !!app.overlay, () => A.restart()],
     ["tray-pause", T("Pause") + " (P)", s.over || !!app.overlay, () => A.openPause()],
   ];
+  if (s.remoteSeat) items.splice(0, 3);
+  else if (s.cfg.puzzle) items.shift();
   const gap = vertical ? 6 : 8;
   const run = (it: [string, string, boolean, () => void], width: number): void => {
     if (btn(it[0], it[1], vertical ? "btn-compact" : "btn-center", { disabled: it[2] }, width, false)) it[3]();
   };
-  const perRow = vertical || narrow() ? 2 : 4;
+  const perRow = Math.min(items.length, vertical || narrow() ? 2 : 4);
   const each = (w - gap * (perRow - 1)) / perRow;
   ui.column("tray", () => {
     for (let i = 0; i < items.length; i += perRow) {
@@ -435,11 +576,13 @@ function sheetWidth(): number { return Math.min(460, VW - 32); }
 
 function pauseSheet(): void {
   const w = sheetWidth() - 36;
-  const open = ui.dialog(T("Paused"), "", true, () => {
+  const live = !!A.session?.remoteSeat;
+  const title = live ? T("Online play") : T("Paused");
+  const open = ui.dialog(title, "", true, () => {
     ui.column("pause-sheet", () => {
-      ui.style(__l10nStyle("sheet-h")).heading(T("Paused"));
+      ui.style(__l10nStyle("sheet-h")).heading(title);
       if (btn("pause-resume", T("Resume"), "btn-primary", {}, w)) A.closePause();
-      if (btn("pause-restart", T("Restart this board"), "btn", {}, w)) A.restart();
+      if (!live && btn("pause-restart", T("Restart this board"), "btn", {}, w)) A.restart();
       if (btn("pause-settings", T("Settings"), "btn", {}, w)) A.pauseSettings();
       if (btn("pause-resign", T("Resign"), "btn", {}, w)) queueMicrotask(() => A.resign());
       if (btn("pause-leave", T("Leave to menu"), "btn-ghost", {}, w)) A.leaveGame();
@@ -454,7 +597,8 @@ function resultsSheet(): void {
   const s = A.session!;
   const st = s.state;
   const w = sheetWidth() - 36;
-  const head = s.lessonDone ? { text: T("Lesson complete"), cls: "win" as const } : A.outcomeHeadline(st);
+  const head = s.puzzleOutcome ? { text: T(s.puzzleOutcome === "solved" ? "Puzzle solved" : "Try another line"), cls: s.puzzleOutcome === "solved" ? "win" : "loss" }
+    : s.lessonDone ? { text: T("Lesson complete"), cls: "win" as const } : A.outcomeHeadline(st);
   const next = A.nextStage();
   ui.dialog(head.text, "", true, () => {
     // Short windows: the sheet scrolls inside 88 % of the height (the old max-height: 88svh).
@@ -467,9 +611,19 @@ function resultsSheet(): void {
     };
     body(() => ui.column("results-sheet", () => {
       const art = head.cls === "win" ? "results-win-img" : head.cls === "loss" ? "results-lose-img" : null;
-      if (art && VH >= 560) ui.column("results-art", () => { /* background */ }, { width: w, height: 140, style: art });
+      if (art && VH >= 560 && !s.cfg.puzzle) ui.column("results-art", () => { /* background */ }, { width: w, height: 140, style: art });
       ui.style(__l10nStyle(head.cls === "win" ? "headline-win" : head.cls === "loss" ? "headline-loss" : "headline")).paragraph(head.text, w);
-      if (!s.lessonDone) {
+      if (s.cfg.puzzle) {
+        lbl(T("Puzzle {n}", { n: s.cfg.puzzle.id }), "card-title");
+        if (s.puzzleOutcome === "missed" && !st.terminal) {
+          para(T("This line cannot win within the drop limit."), w, "text");
+        }
+      } else if (s.remoteSeat) {
+        for (const [i, profile] of (online.link.view?.players ?? []).entries()) {
+          lbl(A.playerName(i + 1), "card-title");
+          onlineRecord(w, profile.elo, profile.wins + profile.losses + profile.draws, profile.wins);
+        }
+      } else if (!s.lessonDone) {
         if (s.cfg.kind === "journey") { const n = Rules.starsFor(st); lbl("★".repeat(n) + "☆".repeat(3 - n), "stars"); }
         const comp = st.score.components;
         const rows: [string, string][] = ([
@@ -484,8 +638,10 @@ function resultsSheet(): void {
         if (app.lbLine) para(app.lbLine, w, "lb-line");
       }
       if (next && btn("res-next", T("Next: {name}", { name: T(next.name) }), "btn-primary", {}, w)) A.resultsNext();
-      if (btn("res-retry", T("Play again"), "btn", {}, w)) A.resultsRetry();
-      if (btn("res-menu", T("Back to menu"), "btn-ghost", {}, w)) A.resultsMenu();
+      const nextPuzzle = A.nextPuzzle();
+      if (nextPuzzle && btn("res-next-puzzle", T("Next: {name}", { name: T("Puzzle {n}", { n: nextPuzzle.id }) }), "btn-primary", {}, w)) A.startPuzzle(nextPuzzle);
+      if (btn("res-retry", T(s.remoteSeat ? "Online play" : "Play again"), "btn", {}, w)) A.resultsRetry();
+      if (btn("res-menu", T(s.cfg.puzzle ? "Puzzles" : "Back to menu"), "btn-ghost", {}, w)) A.resultsMenu();
     }, { width: w, spacing: 12 }));
   });
 }
@@ -508,6 +664,8 @@ function drawScreensImmediate(): void {
     switch (app.screen) {
       case "title": titleScreen(); break;
       case "practice": practiceScreen(); break;
+      case "online": onlineScreen(); break;
+      case "puzzles": puzzlesScreen(); break;
       case "journey": journeyScreen(); break;
       case "challenges": challengesScreen(); break;
       case "learn": learnScreen(); break;
