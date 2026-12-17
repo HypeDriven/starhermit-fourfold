@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:01:00.390692+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-12-09T05:20:31.665933+00:00",
+    "coverArtUpdatedAt": "2026-12-17T10:18:34.949092+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-12-09T05:20:31.631771+00:00",
+      "deployedAt": "2026-12-17T10:18:34.932604+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.59.0",
+      "engineVersion": "1.62.0",
       "deployWarning": null
     },
     "description": "Drop discs into a vertical board and connect four in a row before your opponent does.",
@@ -36,10 +36,10 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-12-09T05:20:31.917Z",
-  "sourceCommit": "70f262fe6324355399c9804ba99faa28ee31c202",
-  "bytesReceived": 2825037,
-  "archiveSha256": "4ad0ffd061a51eb3a4d51f816f928c1ca550fadaf93b3e364dccb11458f4536a",
+  "publishedAt": "2026-12-17T10:18:35.147Z",
+  "sourceCommit": "8fc2e738eed707bd25c409225bd497cb4aedbb7b",
+  "bytesReceived": 2825619,
+  "archiveSha256": "5f82d35f92a2ba575da7470f6b64674701e8c979c58d76ec66f28c39ee6ec23f",
   "indexSha256": "1fda2c3b47bf559beaba7eaddb776271b93fcf1edb158b5521da76682710a254",
   "result": {
     "staged": false,
@@ -48,10 +48,10 @@
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 2825037,
+    "bytesReceived": 2825619,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.59.0",
+    "engineVersion": "1.62.0",
     "deployWarning": null
   },
   "liveVerification": {
